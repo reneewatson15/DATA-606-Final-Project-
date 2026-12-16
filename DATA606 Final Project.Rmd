@@ -1,0 +1,401 @@
+---
+title: "Low Birth Weight by Maternal Age and Race in the United States, 2024"
+author: "Renee Watson"
+date: "2026-12-02"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: false
+    theme: readable
+  pdf_document:
+    toc: true
+    latex_engine: xelatex
+---
+
+# Abstract
+
+Low birth weight (less than 2,500 grams) is an important indicator of infant health. This project examined differences in low birth weight prevalence by maternal age and maternal race among singleton live births in the United States in 2024. Aggregated birth counts were obtained from two CDC WONDER National Vital Statistics System (NVSS) natality queries. The analysis included 3,511,686 singleton births with known birth weight among mothers aged 15–49 years. Descriptive statistics, bar charts, and separate chi-square tests of independence were used to compare seven maternal age groups and six maternal race groups. Overall, 245,566 births (6.99%) were classified as low birth weight. By age, the lowest prevalence was among mothers aged 30–34 (6.38%), and the highest was among mothers aged 45–49 (11.91%). By race, prevalence was highest among Black or African American mothers (12.19%) and lowest among White mothers (5.82%). Chi-square tests identified associations between low birth weight and maternal age ($\chi^2(6) = 4,580.26$, $p < 0.001$) and maternal race ($\chi^2(5) = 27,440.97$, $p < 0.001$). The findings show differences in low birth weight prevalence across groups. Because this observational analysis uses separate aggregated tables, the results are unadjusted and do not establish causation.
+
+# Introduction and Research Question
+
+Low birth weight, defined as a birth weight below 2,500 grams, is an important measure of infant health. Examining its distribution across maternal groups can help identify patterns that warrant further investigation.
+
+**Research question:** How does the percentage of singleton live births with low birth weight differ across maternal age groups and maternal race groups in the United States in 2024?
+
+I expected low birth weight prevalence to be higher among younger and older mothers than among mothers in their late twenties and early thirties. I also expected low birth weight prevalence to vary across maternal race groups.
+
+# Data Source and Study Design
+
+The National Vital Statistics System (NVSS) compiles information from live-birth certificates submitted by U.S. vital-registration jurisdictions. CDC WONDER provides aggregated birth counts from these records. This project is an **observational, cross-sectional analysis** of administrative birth data; no treatment or exposure was randomly assigned.
+
+Both CDC WONDER queries selected **year 2024** and **plurality: single**:
+
+1. **Maternal age query:** Results were grouped by *Age of Mother 9* and *Infant Birth Weight 12*. This query was not restricted to ages 15–49 in CDC WONDER; the seven age groups were selected later in R. The original query included 3,517,151 singleton births across all nine maternal age groups.
+2. **Maternal race query:** The query was restricted in CDC WONDER to maternal ages 15–49 and grouped by *Mother's Single Race 6* and *Infant Birth Weight 12*.
+
+The analysis focuses on mothers aged **15–49 years**. Mothers younger than 15 and those aged 50 or older were excluded because some birth-weight categories were not displayed in the original age export. Births with unknown or unstated birth weight were also excluded. The final analytic population includes **3,511,686 singleton births with known birth weight**. Both exports describe this same total, but they summarize it by different maternal characteristics.
+
+# Variables and Methods
+
+**Response variable:** Low birth weight status, classified as *low birth weight* (less than 2,500 grams) or *not low birth weight* (2,500 grams or more). Low birth weight was defined using CDC WONDER birth-weight codes 01–05, and not low birth weight using codes 06–11. Code 12 indicates unknown birth weight and was excluded.
+
+**Explanatory variable 1:** Maternal age group, an ordered categorical variable with seven categories: 15–19, 20–24, 25–29, 30–34, 35–39, 40–44, and 45–49 years.
+
+**Explanatory variable 2:** Maternal race, a categorical variable with six categories: American Indian or Alaska Native; Asian; Black or African American; More than one race; Native Hawaiian or Other Pacific Islander; and White. This is the race classification reported in CDC WONDER, not a combined race/ethnicity variable; Hispanic origin is not separately analyzed.
+
+For each group, prevalence was calculated as:
+
+\[
+\text{Low birth weight prevalence (\%)} =
+\frac{\text{Number of low birth weight births}}{\text{Number of births with known birth weight}}\times 100.
+\]
+
+Descriptive summaries and graphs compare prevalence across groups. Separate Pearson chi-square tests of independence were used to examine the associations of maternal age and maternal race with low birth weight status. The significance level was $\alpha = 0.05$.
+
+## Data preparation in R
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+library(dplyr)
+library(ggplot2)
+library(knitr)
+
+age_levels <- c(
+  "15-19 years", "20-24 years", "25-29 years", "30-34 years",
+  "35-39 years", "40-44 years", "45-49 years"
+)
+
+# Keep both source CSV files in the same folder as this Rmd.
+births <- read.csv(
+  "Natality, 2016-2024 expanded-2..csv",
+  stringsAsFactors = FALSE, check.names = FALSE
+)
+race_births <- read.csv(
+  "Natality, 2016-2024 expanded-10.csv",
+  stringsAsFactors = FALSE, check.names = FALSE
+)
+
+# Age query: filter age groups in R, not in the original WONDER query.
+births_clean <- births %>%
+  filter(`Age of Mother 9` %in% age_levels,
+         is.na(Notes) | Notes == "") %>%
+  mutate(
+    maternal_age = factor(`Age of Mother 9`, levels = age_levels, ordered = TRUE),
+    weight_code = suppressWarnings(as.integer(`Infant Birth Weight 12 Code`)),
+    births_count = suppressWarnings(as.numeric(Births))
+  )
+
+# Race query was already restricted to the selected maternal ages in WONDER.
+race_clean <- race_births %>%
+  filter(!is.na(`Mother's Single Race 6`),
+         is.na(Notes) | Notes == "") %>%
+  mutate(
+    maternal_race = `Mother's Single Race 6`,
+    weight_code = suppressWarnings(as.integer(`Infant Birth Weight 12 Code`)),
+    births_count = suppressWarnings(as.numeric(Births))
+  )
+
+# Never treat suppressed values as zero for a known birth-weight category.
+stopifnot(
+  !any(births_clean$weight_code %in% 1:11 & is.na(births_clean$births_count)),
+  !any(race_clean$weight_code %in% 1:11 & is.na(race_clean$births_count))
+)
+
+# Exclude code 12 (unknown weight), totals, and other non-detail rows.
+known <- births_clean %>%
+  filter(weight_code %in% 1:11, !is.na(births_count)) %>%
+  mutate(birth_weight = if_else(weight_code <= 5,
+                                "Low birth weight", "Not low birth weight"))
+
+race_known <- race_clean %>%
+  filter(weight_code %in% 1:11, !is.na(births_count)) %>%
+  mutate(birth_weight = if_else(weight_code <= 5,
+                                "Low birth weight", "Not low birth weight"))
+
+age_summary <- known %>%
+  group_by(maternal_age) %>%
+  summarise(
+    known_weight_births = sum(births_count),
+    low_birth_weight_births = sum(births_count[birth_weight == "Low birth weight"]),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    not_low_birth_weight_births = known_weight_births - low_birth_weight_births,
+    low_birth_weight_pct = 100 * low_birth_weight_births / known_weight_births
+  )
+
+race_summary <- race_known %>%
+  group_by(maternal_race) %>%
+  summarise(
+    known_weight_births = sum(births_count),
+    low_birth_weight_births = sum(births_count[birth_weight == "Low birth weight"]),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    not_low_birth_weight_births = known_weight_births - low_birth_weight_births,
+    low_birth_weight_pct = 100 * low_birth_weight_births / known_weight_births
+  ) %>%
+  arrange(desc(low_birth_weight_pct))
+
+overall <- age_summary %>%
+  summarise(
+    known_weight_births = sum(known_weight_births),
+    low_birth_weight_births = sum(low_birth_weight_births),
+    low_birth_weight_pct = 100 * low_birth_weight_births / known_weight_births
+  )
+
+# Both tabulations should describe the same known-weight population.
+stopifnot(
+  sum(age_summary$known_weight_births) == sum(race_summary$known_weight_births),
+  sum(age_summary$low_birth_weight_births) == sum(race_summary$low_birth_weight_births),
+  sum(age_summary$known_weight_births) == 3511686,
+  sum(age_summary$low_birth_weight_births) == 245566
+)
+```
+
+# Descriptive Results
+
+## Overall low birth weight prevalence
+
+```{r overall-table}
+kable(
+  overall %>% transmute(
+    `Births with known weight` = format(known_weight_births, big.mark = ",", trim = TRUE),
+    `Low birth weight births` = format(low_birth_weight_births, big.mark = ",", trim = TRUE),
+    `Low birth weight (%)` = sprintf("%.2f", low_birth_weight_pct)
+  ),
+  caption = "Overall low birth weight prevalence among singleton births, maternal ages 15-49, 2024",
+  align = "rrr"
+)
+```
+
+Overall, **245,566 of 3,511,686 singleton births (6.99%)** with known birth weight were classified as low birth weight.
+
+## Low birth weight by maternal age
+
+```{r age-table}
+kable(
+  age_summary %>% transmute(
+    `Maternal age` = as.character(maternal_age),
+    `Births with known weight` = format(known_weight_births, big.mark = ",", trim = TRUE),
+    `Low birth weight births` = format(low_birth_weight_births, big.mark = ",", trim = TRUE),
+    `Births 2,500 g or more` = format(not_low_birth_weight_births, big.mark = ",", trim = TRUE),
+    `Low birth weight (%)` = sprintf("%.2f", low_birth_weight_pct)
+  ),
+  caption = "Low birth weight prevalence by maternal age, singleton births, 2024",
+  align = "lrrrr"
+)
+```
+
+Low birth weight prevalence decreased from **9.91% among mothers aged 15–19** to **6.38% among mothers aged 30–34**, before increasing to **11.91% among mothers aged 45–49**. The percentage was nearly as low among mothers aged 25–29 (6.39%). This suggests an approximately U-shaped pattern across the age groups.
+
+```{r age-prevalence-figure}
+ggplot(age_summary, aes(x = maternal_age, y = low_birth_weight_pct)) +
+  geom_col(fill = "steelblue", width = 0.75) +
+  geom_hline(yintercept = overall$low_birth_weight_pct,
+             linetype = "dashed", color = "gray30", linewidth = 0.7) +
+  geom_text(aes(label = sprintf("%.2f%%", low_birth_weight_pct)),
+            vjust = -0.35, size = 3.5) +
+  scale_y_continuous(limits = c(0, 14), breaks = seq(0, 14, 2)) +
+  labs(title = "Low birth weight prevalence by maternal age, 2024",
+       subtitle = "Singleton births with known birth weight",
+       x = "Maternal age group", y = "Low birth weight (%)",
+       caption = "Dashed line: overall prevalence (6.99%)") +
+  theme_minimal(base_size = 11)
+```
+
+### Additional view: birth counts by maternal age
+
+```{r age-counts-figure}
+ggplot(age_summary, aes(x = maternal_age, y = known_weight_births)) +
+  geom_col(fill = "darkgreen") +
+  scale_y_continuous(labels = scales::comma) +
+  labs(title = "Singleton births with known birth weight, 2024",
+       x = "Maternal age group", y = "Number of births") +
+  theme_minimal(base_size = 11)
+```
+
+The largest number of births with known weight occurred among mothers aged 30–34 years. Birth counts and prevalence are different measures: the group with the most births does not necessarily have the highest percentage of low birth weight births.
+
+### Additional view: birth weight composition by maternal age
+
+```{r birth-weight-composition}
+plot_data <- age_summary %>%
+  select(maternal_age, low_birth_weight_births, not_low_birth_weight_births) %>%
+  tidyr::pivot_longer(-maternal_age, names_to = "outcome", values_to = "birth_count") %>%
+  mutate(outcome = recode(outcome,
+                          low_birth_weight_births = "Low birth weight",
+                          not_low_birth_weight_births = "Not low birth weight"))
+
+ggplot(plot_data, aes(x = maternal_age, y = birth_count, fill = outcome)) +
+  geom_col(position = "fill") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Birth weight composition by maternal age, 2024",
+       x = "Maternal age group", y = "Percentage with known birth weight",
+       fill = "Birth weight status") +
+  theme_minimal(base_size = 11)
+```
+
+## Low birth weight by maternal race
+
+```{r race-table}
+kable(
+  race_summary %>% transmute(
+    `Maternal race` = maternal_race,
+    `Births with known weight` = format(known_weight_births, big.mark = ",", trim = TRUE),
+    `Low birth weight births` = format(low_birth_weight_births, big.mark = ",", trim = TRUE),
+    `Low birth weight (%)` = sprintf("%.2f", low_birth_weight_pct)
+  ),
+  caption = "Low birth weight prevalence by maternal race, singleton births, 2024",
+  align = "lrrr"
+)
+```
+
+Low birth weight prevalence varied across maternal race groups in the United States in 2024. **Black or African American mothers had the highest percentage (12.19%)**, followed by **Asian mothers (8.17%)**. **White mothers had the lowest percentage (5.82%)**. The other three categories ranged from 7.52% to 7.83%.
+
+```{r race-prevalence-figure}
+ggplot(race_summary, aes(x = reorder(maternal_race, low_birth_weight_pct),
+                         y = low_birth_weight_pct)) +
+  geom_col(fill = "steelblue", width = 0.7) +
+  geom_hline(yintercept = overall$low_birth_weight_pct,
+             linetype = "dashed", color = "gray30", linewidth = 0.7) +
+  geom_text(aes(label = sprintf("%.2f%%", low_birth_weight_pct)),
+            hjust = -0.2, size = 3.5) +
+  coord_flip() +
+  scale_y_continuous(limits = c(0, 14), breaks = seq(0, 14, 2)) +
+  labs(title = "Low birth weight prevalence by maternal race, 2024",
+       subtitle = "Singleton births with known birth weight",
+       x = "Maternal race", y = "Low birth weight (%)",
+       caption = "Dashed line: overall prevalence (6.99%)") +
+  theme_minimal(base_size = 11)
+```
+
+# Inferential Statistical Analysis
+
+The response (low birth weight versus not low birth weight) and both explanatory variables (age group and race group) are categorical. Therefore, **Pearson chi-square tests of independence** are appropriate for evaluating associations. The age and race tests use **different breakdowns of the same births**, so the results are separate, unadjusted comparisons; they should not be interpreted as independent samples or a joint adjustment for age and race.
+
+## Test 1: Maternal age and low birth weight
+
+- **Null hypothesis ($H_0$):** Maternal age group and low birth weight status are independent.
+- **Alternative hypothesis ($H_1$):** Maternal age group and low birth weight status are associated.
+
+```{r age-chi-square, echo=TRUE}
+age_counts <- age_summary %>%
+  select(low_birth_weight_births, not_low_birth_weight_births) %>%
+  as.matrix()
+rownames(age_counts) <- as.character(age_summary$maternal_age)
+colnames(age_counts) <- c("Low birth weight", "Not low birth weight")
+
+age_test <- chisq.test(age_counts)
+age_test
+```
+
+**Result:** $\chi^2(6) = 4,580.26$, $p < 0.001$. At $\alpha = 0.05$, the null hypothesis is rejected. Low birth weight status is statistically associated with maternal age group.
+
+## Test 2: Maternal race and low birth weight
+
+- **Null hypothesis ($H_0$):** Maternal race and low birth weight status are independent.
+- **Alternative hypothesis ($H_1$):** Maternal race and low birth weight status are associated.
+
+```{r race-chi-square, echo=TRUE}
+race_counts <- race_summary %>%
+  select(low_birth_weight_births, not_low_birth_weight_births) %>%
+  as.matrix()
+rownames(race_counts) <- race_summary$maternal_race
+colnames(race_counts) <- c("Low birth weight", "Not low birth weight")
+
+race_test <- chisq.test(race_counts)
+race_test
+```
+
+**Result:** $\chi^2(5) = 27,440.97$, $p < 0.001$. At $\alpha = 0.05$, the null hypothesis is rejected. Low birth weight status is statistically associated with maternal race group.
+
+## Chi-square assumption checks
+
+The tests require categorical count data, mutually exclusive categories within each table, independent observations, and sufficiently large expected counts. The minimum expected count in each table is checked below.
+
+```{r assumption-checks}
+assumption_results <- data.frame(
+  Comparison = c("Maternal age", "Maternal race"),
+  Minimum_Expected = c(min(age_test$expected), min(race_test$expected)),
+  All_Expected_At_Least_5 = c(
+    all(age_test$expected >= 5),
+    all(race_test$expected >= 5)
+  )
+)
+
+kable(
+  assumption_results %>%
+    mutate(Minimum_Expected = sprintf("%.2f", Minimum_Expected)),
+  col.names = c("Comparison", "Minimum expected count", "All expected counts at least 5"),
+  caption = "Expected cell count assumption checks",
+  align = "lrc"
+)
+```
+
+Maternal age, maternal race, and low birth weight are categorical. Each birth belongs to one age group, one race category, and one birth weight category within its respective tabulation. The minimum expected counts are **631.03** for the age test and **980.60** for the race test, both well above 5. Independence between birth records cannot be fully assessed from these aggregated data; for example, the same mother could have more than one birth during the year. The births were not selected as a random sample, so p-values should be interpreted cautiously in this near-population-level analysis.
+
+## Effect sizes and observed differences
+
+Because the study includes millions of births, p-values alone do not describe the size of the differences. For these row-by-two-column tables, Cramér's V can be calculated as $V = \sqrt{\chi^2/N}$.
+
+```{r effect-sizes}
+effect_sizes <- data.frame(
+  Comparison = c("Maternal age", "Maternal race"),
+  Chi_square = c(unname(age_test$statistic), unname(race_test$statistic)),
+  df = c(unname(age_test$parameter), unname(race_test$parameter)),
+  Cramers_V = c(
+    sqrt(unname(age_test$statistic) / sum(age_counts)),
+    sqrt(unname(race_test$statistic) / sum(race_counts))
+  )
+)
+
+kable(
+  effect_sizes %>% mutate(
+    Chi_square = sprintf("%.2f", Chi_square),
+    Cramers_V = sprintf("%.3f", Cramers_V)
+  ),
+  col.names = c("Comparison", "Chi-square", "df", "Cramer's V"),
+  caption = "Chi-square results and effect sizes",
+  align = "lrrr"
+)
+```
+
+Cramér's V was approximately **0.036 for maternal age** and **0.088 for maternal race**, suggesting small association effect sizes. The difference between mothers aged 45–49 and 30–34 was **5.53 percentage points** (11.91% versus 6.38%). The unadjusted difference between Black or African American and White race categories was **6.37 percentage points** (12.19% versus 5.82%).
+
+## Overall prevalence confidence interval
+
+The following 95% Wilson confidence interval is an **illustrative model-based interval** for the overall low birth weight proportion. Because this dataset includes nearly all registered singleton births in the selected groups for 2024, it does not represent uncertainty about the recorded count itself.
+
+```{r overall-confidence-interval}
+ci <- prop.test(
+  x = overall$low_birth_weight_births,
+  n = overall$known_weight_births,
+  conf.level = 0.95,
+  correct = FALSE
+)$conf.int * 100
+
+cat(sprintf("Overall prevalence: %.2f%%\n", overall$low_birth_weight_pct))
+cat(sprintf("Illustrative 95%% confidence interval: %.2f%% to %.2f%%\n", ci[1], ci[2]))
+```
+
+The overall low birth weight prevalence was **6.99%**, with an illustrative 95% confidence interval of **6.97% to 7.02%**. The narrow interval reflects the large number of births.
+
+# Discussion
+
+The descriptive results suggest a U-shaped association between maternal age and low birth weight. Prevalence was lowest among mothers aged 25–34 and higher among younger and older mothers. Low birth weight prevalence also varied across maternal race groups. The largest observed percentage was among Black or African American mothers and the smallest was among White mothers. The two chi-square tests identified statistically significant associations. However, the effect sizes were small, and the differences in percentages provide additional context for interpreting the findings.
+
+This analysis examines age and race **separately**, so the race results are not adjusted for maternal age and the age results are not adjusted for maternal race. Other factors, such as smoking, prenatal care, socioeconomic conditions, and medical history, may contribute to the observed differences. Racial categories are social classifications and should not be interpreted as biological causes of birth outcomes.
+
+## Limitations
+
+This project uses aggregated birth counts rather than individual-level records. It excludes mothers younger than 15 and those aged 50 or older and excludes births with unknown birth weight. The two exports do not provide a jointly adjusted analysis of maternal age and race. CDC WONDER may suppress small cells to protect confidentiality; the race export contains a suppressed *unknown-weight* cell, which does not enter the known-weight denominators. Finally, a statistically significant result in a very large administrative dataset does not automatically imply a large or causal effect.
+
+# Conclusion and Public Health Implications
+
+In 2024, about **7 in 100 singleton births** with known birth weight among mothers aged 15–49 were classified as low birth weight. Prevalence varied by maternal age and maternal race, and both chi-square tests showed statistically significant associations. The findings support continued monitoring of birth outcomes and further investigation of maternal and infant health disparities. Future research could examine individual-level data or a suitable joint dataset to assess how maternal age, race, and other factors relate to low birth weight together. These results describe associations, not causal effects.
+
+# Reference
+
+Centers for Disease Control and Prevention, National Center for Health Statistics. *National Vital Statistics System, Natality on CDC WONDER Online Database: Natality 2016–2024 Expanded*. https://wonder.cdc.gov/natality-expanded-current.html. Maternal-age query accessed October 20, 2026; maternal-race query accessed November 2, 2026.
